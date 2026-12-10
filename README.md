@@ -1,0 +1,33 @@
+# GridScale CSV
+
+High-speed, zero-install desktop CSV viewer and editor built with **Rust + Tauri v2 + React/TypeScript** to open and filter **5M–10M+ row** CSV files smoothly in an Excel-style interface.
+
+## Key Features
+- **Handles 5M–10M+ Rows**: Memory-mapped I/O (`memmap2`) + SIMD sparse row-offset indexing (`memchr`) keeps RAM usage lean and Jump-to-Row (`Ctrl+G`) sub-5ms.
+- **Excel-Style Column Filters & Sorting**:
+  - Click any column's `▼` button to sort A–Z / Z–A (numeric-aware), apply condition filters (`Equals`, `Contains`, `Greater Than`, `Between`, `Is Blank`, etc.), or filter via a searchable value checklist (top 500 values + live search for high-cardinality columns).
+- **Read-Only Default + Safe Edit Mode**:
+  - Opens in **Read-Only Mode** by default to protect multi-gigabyte files from accidental edits.
+  - Toggle **Edit Mode** to edit cells inline (`F2` / double-click / formula bar) with Undo/Redo (`Ctrl+Z` / `Ctrl+Y`) and crash-safe atomic saving (`Save` / `Save As`).
+- **Export**: Export any filtered/sorted/edited view to `.csv` or Excel `.xlsx` (when ≤ 1,048,575 data rows).
+
+## Building Standalone Executables
+
+### Linux (CachyOS / Arch)
+```bash
+npm install
+npx tauri build
+```
+Standalone binary output: `src-tauri/target/release/gridscale-csv` (plus `.deb` / `.rpm` / `.AppImage` bundles in `src-tauri/target/release/bundle/`).
+
+### Windows (`.exe`)
+Run via GitHub Actions (`.github/workflows/release.yml`) or on Windows:
+```bash
+npm install
+npx tauri build
+```
+Or cross-compile from Linux with `cargo-xwin`:
+```bash
+npm run build
+cd src-tauri && cargo xwin build --release --target x86_64-pc-windows-msvc
+```
