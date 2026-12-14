@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open as openDialog, save as saveDialog, confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, X } from "lucide-react";
 import {
@@ -30,6 +32,8 @@ const DEFAULT_EDIT_STATE: EditStateInfo = {
   canUndo: false,
   canRedo: false,
 };
+
+let newWindowCounter = 0;
 
 export const App: React.FC = () => {
   const [fileInfo, setFileInfo] = useState<FileInfo | null>(null);
@@ -66,6 +70,40 @@ export const App: React.FC = () => {
       setToast(null);
     }, isError ? 4500 : 2400);
   }, []);
+
+  // Keep the native window title in sync with the open file.
+  useEffect(() => {
+    const title = fileInfo
+      ? `${fileInfo.fileName}${editState.unsavedCount > 0 ? " *" : ""} — GridScale CSV`
+      : "GridScale CSV";
+    try {
+      getCurrentWindow().setTitle(title).catch(() => {
+        // Window may be closing; ignore.
+      });
+    } catch {
+      // Running outside a Tauri window (e.g. plain Vite preview).
+    }
+  }, [fileInfo?.fileName, editState.unsavedCount]);
+
+  const handleNewWindow = useCallback(async () => {
+    const label = `csv-${Date.now().toString(36)}-${++newWindowCounter}`;
+    try {
+      const win = new WebviewWindow(label, {
+        title: "GridScale CSV",
+        width: 1380,
+        height: 860,
+        minWidth: 900,
+        minHeight: 580,
+        resizable: true,
+        dragDropEnabled: true,
+      });
+      win.once("tauri://error", (event) => {
+        showToast(`Unable to open a new window: ${String(event.payload)}`, true);
+      });
+    } catch (err) {
+      showToast(`Unable to open a new window: ${String(err)}`, true);
+    }
+  }, [showToast]);
 
   // Listen to backend progress events
   useEffect(() => {
@@ -430,7 +468,10 @@ export const App: React.FC = () => {
       if (!ctrl) return;
 
       const key = e.key.toLowerCase();
-      if (key === "o") {
+      if (key === "n") {
+        e.preventDefault();
+        handleNewWindow();
+      } else if (key === "o") {
         e.preventDefault();
         handleOpenFileDialog();
       } else if (key === "g" && fileInfo) {
@@ -466,6 +507,7 @@ export const App: React.FC = () => {
     fileInfo,
     mode,
     editState.unsavedCount,
+    handleNewWindow,
     handleOpenFileDialog,
     handleSave,
     handleUndo,
@@ -479,6 +521,7 @@ export const App: React.FC = () => {
         mode={mode}
         editState={editState}
         onOpenFile={handleOpenFileDialog}
+        onNewWindow={handleNewWindow}
         onToggleMode={handleToggleMode}
         onSave={() => handleSave()}
         onSaveAs={handleSaveAs}

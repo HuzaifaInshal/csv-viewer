@@ -1,5 +1,6 @@
-use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use tauri::{Emitter, State, WebviewWindow};
 
 use crate::csv_engine::types::{
     CellEditResult, ColumnFilter, DistinctValuesResponse, EditStateInfo, ExportResult, FileInfo,
@@ -7,10 +8,36 @@ use crate::csv_engine::types::{
 };
 use crate::csv_engine::AppEngine;
 
-pub struct SharedEngine(pub Arc<AppEngine>);
+/// Every window gets its own independent CSV session so multiple files can be
+/// open at the same time (Ctrl+N opens another window).
+#[derive(Default)]
+pub struct WindowEngines {
+    engines: Mutex<HashMap<String, Arc<AppEngine>>>,
+}
 
-fn emit_progress(app: &AppHandle, op: &str, percent: f64, message: &str) {
-    let _ = app.emit(
+impl WindowEngines {
+    fn for_window(&self, label: &str) -> Arc<AppEngine> {
+        let mut engines = self
+            .engines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        engines
+            .entry(label.to_string())
+            .or_insert_with(|| Arc::new(AppEngine::new()))
+            .clone()
+    }
+
+    pub fn remove(&self, label: &str) {
+        let mut engines = self
+            .engines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        engines.remove(label);
+    }
+}
+
+fn emit_progress(window: &WebviewWindow, op: &str, percent: f64, message: &str) {
+    let _ = window.emit(
         "csv-progress",
         ProgressPayload {
             operation: op.to_string(),
@@ -22,13 +49,14 @@ fn emit_progress(app: &AppHandle, op: &str, percent: f64, message: &str) {
 
 #[tauri::command]
 pub async fn open_csv_file(
-    app: AppHandle,
-    engine: State<'_, SharedEngine>,
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
     path: String,
     delimiter: Option<String>,
     has_header: Option<bool>,
 ) -> Result<FileInfo, String> {
-    let eng = Arc::clone(&engine.0);
+    let eng = engines.for_window(window.label());
+    let win = window.clone();
     let delim_byte = delimiter.and_then(|d| d.as_bytes().first().copied());
     let header_flag = has_header.unwrap_or(true);
 
@@ -37,7 +65,7 @@ pub async fn open_csv_file(
         eng.open_file(&path, delim_byte, header_flag, |pct, msg| {
             if pct - last_pct >= 2.5 || pct >= 99.9 {
                 last_pct = pct;
-                emit_progress(&app, "open", pct, msg);
+                emit_progress(&win, "open", pct, msg);
             }
         })
     })
@@ -47,11 +75,12 @@ pub async fn open_csv_file(
 
 #[tauri::command]
 pub async fn get_rows(
-    engine: State<'_, SharedEngine>,
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
     start_view_row: u64,
     count: usize,
 ) -> Result<RowSliceResponse, String> {
-    let eng = Arc::clone(&engine.0);
+    let eng = engines.for_window(window.label());
     tauri::async_runtime::spawn_blocking(move || eng.get_rows(start_view_row, count))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
@@ -59,18 +88,18 @@ pub async fn get_rows(
 
 #[tauri::command]
 pub async fn apply_query(
-    app: AppHandle,
-    engine: State<'_, SharedEngine>,
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
     filters: Vec<ColumnFilter>,
     sort: Option<SortSpec>,
 ) -> Result<QueryResultInfo, String> {
-    let eng = Arc::clone(&engine.0);
+    let eng = engines.for_window(window.label());
+    let win = window.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        emit_progress(&app, "query", 15.0, "Filtering & sorting rows...");
-        let res = eng.apply_query(filters, sort, |pct| {
-            emit_progress(&app, "query", pct, "Processing rows...");
-        });
-        res
+        emit_progress(&win, "query", 15.0, "Filtering & sorting rows...");
+        eng.apply_query(filters, sort, |pct| {
+            emit_progress(&win, "query", pct, "Processing rows...");
+        })
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -78,12 +107,13 @@ pub async fn apply_query(
 
 #[tauri::command]
 pub async fn get_distinct_values(
-    engine: State<'_, SharedEngine>,
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
     col_idx: usize,
     search: String,
     limit: Option<usize>,
 ) -> Result<DistinctValuesResponse, String> {
-    let eng = Arc::clone(&engine.0);
+    let eng = engines.for_window(window.label());
     let lim = limit.unwrap_or(500);
     tauri::async_runtime::spawn_blocking(move || eng.get_distinct_values(col_idx, &search, lim))
         .await
@@ -92,11 +122,12 @@ pub async fn get_distinct_values(
 
 #[tauri::command]
 pub async fn jump_to_row(
-    engine: State<'_, SharedEngine>,
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
     row_number_1based: u64,
     by_original: bool,
 ) -> Result<JumpRowResult, String> {
-    let eng = Arc::clone(&engine.0);
+    let eng = engines.for_window(window.label());
     tauri::async_runtime::spawn_blocking(move || eng.jump_to_row(row_number_1based, by_original))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
@@ -104,36 +135,46 @@ pub async fn jump_to_row(
 
 #[tauri::command]
 pub async fn edit_cell(
-    engine: State<'_, SharedEngine>,
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
     orig_row: u64,
     col_idx: usize,
     new_value: String,
 ) -> Result<CellEditResult, String> {
-    let eng = Arc::clone(&engine.0);
+    let eng = engines.for_window(window.label());
     tauri::async_runtime::spawn_blocking(move || eng.edit_cell(orig_row, col_idx, new_value))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
-pub async fn undo_edit(engine: State<'_, SharedEngine>) -> Result<Option<CellEditResult>, String> {
-    let eng = Arc::clone(&engine.0);
+pub async fn undo_edit(
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
+) -> Result<Option<CellEditResult>, String> {
+    let eng = engines.for_window(window.label());
     tauri::async_runtime::spawn_blocking(move || eng.undo())
         .await
         .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
-pub async fn redo_edit(engine: State<'_, SharedEngine>) -> Result<Option<CellEditResult>, String> {
-    let eng = Arc::clone(&engine.0);
+pub async fn redo_edit(
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
+) -> Result<Option<CellEditResult>, String> {
+    let eng = engines.for_window(window.label());
     tauri::async_runtime::spawn_blocking(move || eng.redo())
         .await
         .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
-pub async fn discard_edits(engine: State<'_, SharedEngine>) -> Result<EditStateInfo, String> {
-    let eng = Arc::clone(&engine.0);
+pub async fn discard_edits(
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
+) -> Result<EditStateInfo, String> {
+    let eng = engines.for_window(window.label());
     tauri::async_runtime::spawn_blocking(move || eng.discard_edits())
         .await
         .map_err(|e| format!("Task join error: {e}"))?
@@ -141,17 +182,18 @@ pub async fn discard_edits(engine: State<'_, SharedEngine>) -> Result<EditStateI
 
 #[tauri::command]
 pub async fn save_csv_file(
-    app: AppHandle,
-    engine: State<'_, SharedEngine>,
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
     target_path: Option<String>,
 ) -> Result<FileInfo, String> {
-    let eng = Arc::clone(&engine.0);
+    let eng = engines.for_window(window.label());
+    let win = window.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut last_pct = -10.0f64;
         eng.save_file(target_path.as_deref(), |pct| {
             if pct - last_pct >= 5.0 || pct >= 99.9 {
                 last_pct = pct;
-                emit_progress(&app, "save", pct, "Saving CSV safely...");
+                emit_progress(&win, "save", pct, "Saving CSV safely...");
             }
         })
     })
@@ -161,13 +203,14 @@ pub async fn save_csv_file(
 
 #[tauri::command]
 pub async fn find_next(
-    engine: State<'_, SharedEngine>,
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
     query: String,
     start_view_row: u64,
     start_col: usize,
     backward: bool,
 ) -> Result<FindMatch, String> {
-    let eng = Arc::clone(&engine.0);
+    let eng = engines.for_window(window.label());
     tauri::async_runtime::spawn_blocking(move || {
         eng.find_next(&query, start_view_row, start_col, backward)
     })
@@ -177,18 +220,19 @@ pub async fn find_next(
 
 #[tauri::command]
 pub async fn export_view(
-    app: AppHandle,
-    engine: State<'_, SharedEngine>,
+    window: WebviewWindow,
+    engines: State<'_, WindowEngines>,
     dest_path: String,
     format: String,
 ) -> Result<ExportResult, String> {
-    let eng = Arc::clone(&engine.0);
+    let eng = engines.for_window(window.label());
+    let win = window.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut last_pct = -10.0f64;
         eng.export_view(&dest_path, &format, |pct| {
             if pct - last_pct >= 4.0 || pct >= 99.9 {
                 last_pct = pct;
-                emit_progress(&app, "export", pct, "Exporting view...");
+                emit_progress(&win, "export", pct, "Exporting view...");
             }
         })
     })
@@ -197,6 +241,6 @@ pub async fn export_view(
 }
 
 #[tauri::command]
-pub fn cancel_operation(engine: State<'_, SharedEngine>) {
-    engine.0.cancel_current();
+pub fn cancel_operation(window: WebviewWindow, engines: State<'_, WindowEngines>) {
+    engines.for_window(window.label()).cancel_current();
 }

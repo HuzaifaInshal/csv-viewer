@@ -1,6 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowDownAZ, ArrowUpZA, X, Loader2, Eraser } from "lucide-react";
+import {
+  ArrowDownAZ,
+  ArrowUpZA,
+  X,
+  Loader2,
+  Eraser,
+  Filter,
+  Search,
+} from "lucide-react";
 import {
   ColumnFilter,
   ColumnMeta,
@@ -80,7 +88,14 @@ export const ColumnFilterPopover: React.FC<ColumnFilterPopoverProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  // Fetch distinct values (debounced when typing)
+  // Reset the list when switching columns so stale values never flash.
+  useEffect(() => {
+    setDistinctResp(null);
+    setLoadingDistinct(true);
+  }, [column.index]);
+
+  // Fetch distinct values (debounced when typing). The backend ignores this
+  // column's own filter so all values remain available like in Excel.
   useEffect(() => {
     const id = ++reqIdRef.current;
     setLoadingDistinct(true);
@@ -107,8 +122,8 @@ export const ColumnFilterPopover: React.FC<ColumnFilterPopoverProps> = ({
   }, [column.index, search]);
 
   const popoverPos = useMemo(() => {
-    const width = 310;
-    const estHeight = 470;
+    const width = 320;
+    const estHeight = 500;
     let left = anchorRect.left;
     if (left + width > window.innerWidth - 10) {
       left = Math.max(10, anchorRect.right - width);
@@ -140,36 +155,65 @@ export const ColumnFilterPopover: React.FC<ColumnFilterPopoverProps> = ({
   };
 
   const allDisplayedChecked = useMemo(() => {
-    if (!distinctResp || distinctResp.items.length === 0) {
+    if (!distinctResp) return false;
+    if (distinctResp.items.length === 0) {
       return listMode === "exclude" && valuesSet.size === 0;
     }
-    if (search.trim() === "") {
-      return listMode === "exclude" && valuesSet.size === 0;
-    }
-    return distinctResp.items.every((it) => isItemChecked(it.value));
-  }, [distinctResp, listMode, valuesSet, search]);
+    return distinctResp.items.every((it) => {
+      if (listMode === "exclude") return !valuesSet.has(it.value);
+      return valuesSet.has(it.value);
+    });
+  }, [distinctResp, listMode, valuesSet]);
 
   const handleToggleSelectAll = () => {
-    if (search.trim() !== "" && distinctResp) {
-      // When searching, toggling Select All switches to Include of matching items or clears
-      if (allDisplayedChecked) {
+    if (!distinctResp) return;
+    const items = distinctResp.items;
+    const allChecked =
+      items.length > 0 &&
+      items.every((it) => (listMode === "exclude" ? !valuesSet.has(it.value) : valuesSet.has(it.value)));
+
+    if (search.trim() === "") {
+      // Unfiltered list: toggle between everything and nothing selected.
+      if (allChecked) {
         setListMode("include");
         setValuesSet(new Set());
       } else {
-        setListMode("include");
-        setValuesSet(new Set(distinctResp.items.map((i) => i.value)));
+        setListMode("exclude");
+        setValuesSet(new Set());
       }
       return;
     }
 
-    if (listMode === "exclude" && valuesSet.size === 0) {
-      setListMode("include");
-      setValuesSet(new Set());
-    } else {
-      setListMode("exclude");
-      setValuesSet(new Set());
-    }
+    // Search active: check/uncheck only the matching values while preserving
+    // all other selections (matches Excel's "Select All Search Results").
+    setValuesSet((prev) => {
+      const next = new Set(prev);
+      if (listMode === "exclude") {
+        for (const it of items) {
+          if (allChecked) {
+            next.add(it.value); // exclude matching values
+          } else {
+            next.delete(it.value); // include matching values
+          }
+        }
+      } else {
+        for (const it of items) {
+          if (allChecked) {
+            next.delete(it.value); // remove matching from included values
+          } else {
+            next.add(it.value); // add matching to included values
+          }
+        }
+      }
+      return next;
+    });
   };
+
+  const hasExistingFilter = Boolean(
+    existingFilter &&
+      ((existingFilter.condition && existingFilter.condition.op !== "none") ||
+        existingFilter.valuesFilter)
+  );
 
   const handleApply = () => {
     const condition =
@@ -239,42 +283,60 @@ export const ColumnFilterPopover: React.FC<ColumnFilterPopoverProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="popover-header">
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {column.name}
-          </span>
-          <button
-            className="col-filter-btn"
-            onClick={onClose}
-            title="Close"
-          >
+          <div className="popover-title">
+            <Filter size={13} />
+            <span className="popover-title-text" title={column.name}>
+              Filter: {column.name}
+            </span>
+          </div>
+          <button className="col-filter-btn" onClick={onClose} title="Close">
             <X size={14} />
           </button>
         </div>
 
         {/* Sort */}
         <div className="popover-section">
-          <span className="popover-label">Sort</span>
           <div className="sort-row">
             <button
               className={`btn ${isColSortedAsc ? "active-sort" : ""}`}
               onClick={() => handleSortClick("asc")}
+              title="Sort column ascending"
             >
               <ArrowDownAZ size={14} />
-              <span>{column.colType === "number" ? "Smallest → Largest" : "Sort A → Z"}</span>
+              <span>
+                {column.colType === "number" ? "Smallest → Largest" : "Sort A → Z"}
+              </span>
             </button>
             <button
               className={`btn ${isColSortedDesc ? "active-sort" : ""}`}
               onClick={() => handleSortClick("desc")}
+              title="Sort column descending"
             >
               <ArrowUpZA size={14} />
-              <span>{column.colType === "number" ? "Largest → Smallest" : "Sort Z → A"}</span>
+              <span>
+                {column.colType === "number" ? "Largest → Smallest" : "Sort Z → A"}
+              </span>
             </button>
           </div>
         </div>
 
+        {hasExistingFilter && (
+          <div className="popover-section popover-section-tight">
+            <button
+              type="button"
+              className="popover-clear-filter-btn"
+              onClick={handleClearColumn}
+              title={`Clear all filters from "${column.name}"`}
+            >
+              <Eraser size={13} />
+              <span>Clear Filter From "{column.name}"</span>
+            </button>
+          </div>
+        )}
+
         {/* Condition Filter */}
         <div className="popover-section">
-          <span className="popover-label">Condition Filter</span>
+          <span className="popover-label">Filter by Condition</span>
           <select
             className="popover-select"
             value={condOp}
@@ -315,52 +377,58 @@ export const ColumnFilterPopover: React.FC<ColumnFilterPopoverProps> = ({
           )}
 
           {needsVal1 && (
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 11.5,
-                color: "var(--text-secondary)",
-                cursor: "pointer",
-              }}
-            >
+            <label className="popover-checkbox-row">
               <input
                 type="checkbox"
                 checked={caseSensitive}
                 onChange={(e) => setCaseSensitive(e.target.checked)}
               />
-              Case sensitive
+              <span>Case sensitive</span>
             </label>
           )}
         </div>
 
         {/* Distinct Value Checklist */}
-        <div className="popover-section" style={{ flex: 1, minHeight: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div className="popover-section popover-values-section">
+          <div className="popover-values-head">
             <span className="popover-label">Values</span>
-            {distinctResp && (
-              <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                {distinctResp.truncated
-                  ? `Top 500 of ${distinctResp.totalUniqueMatched.toLocaleString()}+`
-                  : `${distinctResp.totalUniqueMatched.toLocaleString()} unique`}
-              </span>
+            <span className="popover-values-meta">
+              {loadingDistinct && (
+                <Loader2 size={12} className="spin" aria-label="Loading values" />
+              )}
+              {distinctResp && (
+                <span>
+                  {distinctResp.truncated
+                    ? `Top 500 of ${distinctResp.totalUniqueMatched.toLocaleString()}+`
+                    : `${distinctResp.totalUniqueMatched.toLocaleString()} unique`}
+                </span>
+              )}
+            </span>
+          </div>
+
+          <div className="popover-search-wrap">
+            <Search size={13} className="popover-search-icon" />
+            <input
+              type="text"
+              className="popover-input popover-search-input"
+              placeholder="Search values..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button
+                type="button"
+                className="popover-search-clear"
+                onClick={() => setSearch("")}
+                title="Clear search"
+              >
+                <X size={12} />
+              </button>
             )}
           </div>
 
-          <input
-            type="text"
-            className="popover-input"
-            placeholder="Search distinct values..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-
           <div className="checklist-box">
-            <label
-              className="check-item"
-              style={{ fontWeight: 600, borderBottom: "1px solid #f1f5f9", marginBottom: 2 }}
-            >
+            <label className="check-item check-item-all">
               <span className="check-item-left">
                 <input
                   type="checkbox"
@@ -368,35 +436,23 @@ export const ColumnFilterPopover: React.FC<ColumnFilterPopoverProps> = ({
                   onChange={handleToggleSelectAll}
                 />
                 <span className="check-item-text">
-                  {search.trim() ? "(Select Matching Results)" : "(Select All)"}
+                  {search.trim() ? "(Select All Search Results)" : "(Select All)"}
                 </span>
               </span>
+              {distinctResp && (
+                <span className="check-item-count">
+                  {distinctResp.items.length.toLocaleString()}
+                </span>
+              )}
             </label>
 
             {loadingDistinct && !distinctResp ? (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 6,
-                  padding: 20,
-                  color: "var(--text-secondary)",
-                  fontSize: 12,
-                }}
-              >
+              <div className="popover-empty">
                 <Loader2 size={14} className="spin" />
                 <span>Scanning values...</span>
               </div>
             ) : distinctResp && distinctResp.items.length === 0 ? (
-              <div
-                style={{
-                  padding: 16,
-                  textAlign: "center",
-                  color: "var(--text-muted)",
-                  fontSize: 12,
-                }}
-              >
+              <div className="popover-empty" style={{ padding: 16 }}>
                 No matching values
               </div>
             ) : (

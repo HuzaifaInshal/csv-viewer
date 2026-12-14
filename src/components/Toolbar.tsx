@@ -14,6 +14,7 @@ import {
   ChevronUp,
   ChevronDown,
   RotateCcw,
+  Plus,
 } from "lucide-react";
 import { AppMode, EditStateInfo, FileInfo } from "../types/csv";
 
@@ -22,6 +23,7 @@ interface ToolbarProps {
   mode: AppMode;
   editState: EditStateInfo;
   onOpenFile: () => void;
+  onNewWindow: () => void;
   onToggleMode: (mode: AppMode) => void;
   onSave: () => void;
   onSaveAs: () => void;
@@ -41,6 +43,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   mode,
   editState,
   onOpenFile,
+  onNewWindow,
   onToggleMode,
   onSave,
   onSaveAs,
@@ -90,6 +93,15 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         >
           <FolderOpen size={15} />
           <span>Open CSV</span>
+        </button>
+
+        <button
+          className="btn"
+          onClick={onNewWindow}
+          title="Open a new window for another file (Ctrl+N)"
+        >
+          <Plus size={15} />
+          <span>New Window</span>
         </button>
 
         {fileInfo && (

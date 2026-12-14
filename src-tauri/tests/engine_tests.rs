@@ -129,6 +129,23 @@ fn test_filters_sort_distinct_jump_and_export() {
     assert!(q_res.is_filtered);
     assert!(q_res.visible_rows > 0 && q_res.visible_rows < 250);
 
+    // Excel behavior: reopening the Region filter must still list all of its
+    // values (ignoring Region's own filter) while honoring other filters.
+    let region_distinct = engine.get_distinct_values(1, "", 500).unwrap();
+    let region_values: HashSet<String> = region_distinct
+        .items
+        .into_iter()
+        .map(|item| item.value)
+        .collect();
+    assert_eq!(
+        region_values,
+        HashSet::from([
+            "North".to_string(),
+            "South".to_string(),
+            "West".to_string()
+        ])
+    );
+
     let top = engine.get_rows(0, 5).unwrap();
     // Row 250 -> 250 % 3 == 1 (South), revenue 2500 -> should be first!
     assert_eq!(top.rows[0].cells[0], "250");

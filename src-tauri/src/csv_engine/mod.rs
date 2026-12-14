@@ -7,6 +7,7 @@ pub mod types;
 
 use memmap2::Mmap;
 use parking_lot::RwLock;
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -32,6 +33,9 @@ pub struct CsvSession {
     pub filters: Vec<ColumnFilter>,
     pub sort: Option<SortSpec>,
     pub active_rows: Option<Vec<u32>>,
+    /// Rows matching every filter except one column. Used to populate that
+    /// column's filter checklist with all of its values (Excel behavior).
+    pub distinct_rows_cache: HashMap<usize, Vec<u32>>,
     pub load_time_ms: u64,
 }
 
@@ -144,6 +148,7 @@ impl AppEngine {
             filters: Vec::new(),
             sort: None,
             active_rows: None,
+            distinct_rows_cache: HashMap::new(),
             load_time_ms,
         };
 
@@ -301,6 +306,7 @@ impl AppEngine {
         s.filters = filters;
         s.sort = sort.clone();
         s.active_rows = active_rows;
+        s.distinct_rows_cache.clear();
 
         let visible_rows = s
             .active_rows
@@ -323,13 +329,61 @@ impl AppEngine {
         search: &str,
         limit: usize,
     ) -> Result<DistinctValuesResponse, String> {
-        let guard = self.session.read();
-        let s = guard.as_ref().ok_or("No file is currently open")?;
+        let mut guard = self.session.write();
+        let s = guard.as_mut().ok_or("No file is currently open")?;
+
+        // Excel shows every value of the column being filtered, even if that
+        // column already has a filter applied. Only filters on *other* columns
+        // narrow the checklist. Using the fully-filtered `active_rows` here was
+        // why an active column lost all of its other dropdown options.
+        let own_filter_active = s
+            .filters
+            .iter()
+            .any(|f| f.col_idx == col_idx && query::is_filter_active(f));
+
+        let mut own_rows: Option<Vec<u32>> = None;
+        if own_filter_active {
+            let other_filters: Vec<ColumnFilter> = s
+                .filters
+                .iter()
+                .filter(|f| f.col_idx != col_idx)
+                .cloned()
+                .collect();
+            let other_filters_active = other_filters.iter().any(query::is_filter_active);
+
+            if other_filters_active {
+                if let Some(rows) = s.distinct_rows_cache.get(&col_idx) {
+                    own_rows = Some(rows.clone());
+                } else {
+                    let cancel = AtomicBool::new(false);
+                    let (rows, _) = query::execute_query(
+                        &s.mmap,
+                        &s.index,
+                        &s.delta,
+                        &other_filters,
+                        None,
+                        &cancel,
+                        |_| {},
+                    )?;
+                    let rows = rows.unwrap_or_else(|| (0..s.index.total_rows as u32).collect());
+                    s.distinct_rows_cache.insert(col_idx, rows.clone());
+                    own_rows = Some(rows);
+                }
+            }
+            // If no other filter is active, `None` means "scan every row".
+        }
+
+        let active_rows = if own_filter_active {
+            own_rows.as_deref()
+        } else {
+            s.active_rows.as_deref()
+        };
+
         Ok(query::get_distinct_values(
             &s.mmap,
             &s.index,
             &s.delta,
-            s.active_rows.as_deref(),
+            active_rows,
             col_idx,
             search,
             limit,
@@ -429,6 +483,7 @@ impl AppEngine {
         .ok_or("Row out of bounds")?;
 
         s.delta.apply_edit(orig_row, col_idx, base_val, new_value.clone());
+        s.distinct_rows_cache.clear();
         let is_modified = s.delta.is_cell_modified(orig_row, col_idx);
         Ok(CellEditResult {
             edit_state: s.delta.state_info(),
@@ -443,6 +498,7 @@ impl AppEngine {
         let mut guard = self.session.write();
         let s = guard.as_mut().ok_or("No file is currently open")?;
         if let Some((orig_row, col_idx, value, is_modified)) = s.delta.undo() {
+            s.distinct_rows_cache.clear();
             Ok(Some(CellEditResult {
                 edit_state: s.delta.state_info(),
                 orig_row,
@@ -459,6 +515,7 @@ impl AppEngine {
         let mut guard = self.session.write();
         let s = guard.as_mut().ok_or("No file is currently open")?;
         if let Some((orig_row, col_idx, value, is_modified)) = s.delta.redo() {
+            s.distinct_rows_cache.clear();
             Ok(Some(CellEditResult {
                 edit_state: s.delta.state_info(),
                 orig_row,
@@ -475,6 +532,7 @@ impl AppEngine {
         let mut guard = self.session.write();
         let s = guard.as_mut().ok_or("No file is currently open")?;
         s.delta.clear();
+        s.distinct_rows_cache.clear();
         Ok(s.delta.state_info())
     }
 

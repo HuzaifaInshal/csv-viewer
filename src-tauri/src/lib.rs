@@ -1,17 +1,14 @@
 pub mod commands;
 pub mod csv_engine;
 
-use std::sync::Arc;
-use commands::SharedEngine;
-use csv_engine::AppEngine;
+use commands::WindowEngines;
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let engine = SharedEngine(Arc::new(AppEngine::new()));
-
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(engine)
+        .manage(WindowEngines::default())
         .invoke_handler(tauri::generate_handler![
             commands::open_csv_file,
             commands::get_rows,
@@ -27,6 +24,11 @@ pub fn run() {
             commands::export_view,
             commands::cancel_operation,
         ])
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<WindowEngines>().remove(window.label());
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running GridScale CSV");
 }

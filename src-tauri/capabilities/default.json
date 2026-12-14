@@ -2,9 +2,11 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for GridScale CSV",
-  "windows": ["main"],
+  "windows": ["main", "csv-*"],
   "permissions": [
     "core:default",
+    "core:window:allow-set-title",
+    "core:webview:allow-create-webview-window",
     "dialog:default"
   ]
 }

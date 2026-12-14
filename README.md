@@ -6,6 +6,10 @@ High-speed, zero-install desktop CSV viewer and editor built with **Rust + Tauri
 - **Handles 5M–10M+ Rows**: Memory-mapped I/O (`memmap2`) + SIMD sparse row-offset indexing (`memchr`) keeps RAM usage lean and Jump-to-Row (`Ctrl+G`) sub-5ms.
 - **Excel-Style Column Filters & Sorting**:
   - Click any column's `▼` button to sort A–Z / Z–A (numeric-aware), apply condition filters (`Equals`, `Contains`, `Greater Than`, `Between`, `Is Blank`, etc.), or filter via a searchable value checklist (top 500 values + live search for high-cardinality columns).
+  - Filter dropdowns always show the column's full value list, even when that column is already filtered — matching Excel's behavior.
+- **Multiple Files in Multiple Windows**:
+  - Press `Ctrl+N` or use the `+` toolbar button to open another independent window. Each window can have its own file, filters, sort, and edits.
+  - The native window title shows the open file name (with a `*` marker for unsaved edits).
 - **Read-Only Default + Safe Edit Mode**:
   - Opens in **Read-Only Mode** by default to protect multi-gigabyte files from accidental edits.
   - Toggle **Edit Mode** to edit cells inline (`F2` / double-click / formula bar) with Undo/Redo (`Ctrl+Z` / `Ctrl+Y`) and crash-safe atomic saving (`Save` / `Save As`).

@@ -251,16 +251,35 @@ export const VirtualGrid: React.FC<VirtualGridProps> = ({
     [colWidths, gutterWidth]
   );
 
-  // Mouse wheel scrolling
+  // Mouse wheel scrolling. Horizontal trackpad/wheel gestures must never
+  // nudge the virtual row position, so they are ignored for vertical scroll.
   const handleWheel = (e: React.WheelEvent) => {
     if (openFilterCol) return;
-    if (Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
-      const rowsDelta =
-        e.deltaY > 0
-          ? Math.max(1, Math.round(e.deltaY / 32) * 3)
-          : -Math.max(1, Math.round(Math.abs(e.deltaY) / 32) * 3);
-      setTopRow((prev) => Math.max(0, Math.min(maxTopRow, prev + rowsDelta)));
+
+    const absX = Math.abs(e.deltaX);
+    const absY = Math.abs(e.deltaY);
+
+    // Bias towards horizontal: small vertical noise must not scroll rows.
+    if (e.shiftKey || (absX > 0 && absX >= absY * 0.5)) {
+      // Some browsers only report deltaY with Shift+wheel; translate it into
+      // horizontal scrolling ourselves. Otherwise the native scroll area
+      // already handles deltaX.
+      const area = scrollAreaRef.current;
+      if (area && e.shiftKey && absX === 0) {
+        area.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+      return;
     }
+
+    // Ignore tiny diagonal noise (common with touchpads).
+    if (absY < 0.5) return;
+
+    const rowsDelta =
+      e.deltaY > 0
+        ? Math.max(1, Math.round(e.deltaY / 32) * 3)
+        : -Math.max(1, Math.round(Math.abs(e.deltaY) / 32) * 3);
+    setTopRow((prev) => Math.max(0, Math.min(maxTopRow, prev + rowsDelta)));
   };
 
   // Virtual scrollbar geometry
