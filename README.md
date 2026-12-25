@@ -1,5 +1,10 @@
 # GridScale CSV
 
+![Rust](https://img.shields.io/badge/-Rust-000000?style=flat-square&logo=rust&logoColor=white)
+![Tauri](https://img.shields.io/badge/-Tauri_v2-24C8DB?style=flat-square&logo=tauri&logoColor=white)
+![React](https://img.shields.io/badge/-React-61DAFB?style=flat-square&logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/-TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
+
 High-speed, zero-install desktop CSV viewer and editor built with **Rust + Tauri v2 + React/TypeScript** to open and filter **5M–10M+ row** CSV files smoothly in an Excel-style interface.
 
 ## Key Features
