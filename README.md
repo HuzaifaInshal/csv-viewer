@@ -38,5 +38,6 @@ npx tauri build
 Or cross-compile from Linux with `cargo-xwin`:
 ```bash
 npm run build
-cd src-tauri && cargo xwin build --release --target x86_64-pc-windows-msvc
+cd src-tauri && cargo xwin build --release --target x86_64-pc-windows-msvc --features custom-protocol
 ```
+> **Note:** When building directly with `cargo` (instead of `npx tauri build`), always pass `--features custom-protocol`. Without it Tauri builds a development binary that tries to load the frontend from `http://localhost:1420`, which fails with "localhost not found".
